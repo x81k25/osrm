@@ -75,7 +75,7 @@ usage: main.py [-h] [--operation {download,extract,partition,customize,complete-
 
 ### Quick Start
 
-**Complete pipeline with S3 storage:**
+**Complete pipeline:**
 ```bash
 uv run python main.py --operation complete-pipeline --clean-up
 ```

@@ -1,0 +1,20 @@
+services:
+  osrm-test-error:
+    image: alpine:latest
+    user: "${DOCKER_USER}"
+    volumes:
+      - ../data:/data
+    working_dir: /data
+    env_file:
+      - ../.env
+    # This will simulate different types of failures
+    command: >
+      sh -c "
+      echo 'Starting test that will fail...' &&
+      echo 'This is an info message' &&
+      echo 'WARNING: This is a warning message' &&
+      echo 'ERROR: This is an error message' >&2 &&
+      sleep 2 &&
+      echo 'About to exit with error code 1' &&
+      exit 1
+      "

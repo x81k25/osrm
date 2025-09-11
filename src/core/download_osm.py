@@ -1,34 +1,37 @@
 #!/usr/bin/env python3
 """Download OSM data for OSRM processing with local or S3 storage."""
 
+import argparse
 import os
 import sys
-import argparse
 import tempfile
 from pathlib import Path
-from urllib.request import urlretrieve
 from urllib.error import URLError
+from urllib.request import urlretrieve
+
 from dotenv import load_dotenv
 from loguru import logger
+
 from src.utils.s3_utils import S3Storage
 
 
-def download_osm(storage_type="local", s3_prefix="osrm/raw"):
+# ------------------------------------------------------------------------------
+# supporting functions
+# ------------------------------------------------------------------------------
+
+def download_osm(
+    storage_type: str = "local", 
+    s3_prefix: str = "osrm/raw"
+) -> bool:
     """
     Download OSM data with option to store locally or in S3.
     
-    Args:
-        storage_type: "local" or "s3" 
-        s3_prefix: S3 prefix for uploaded files (used if storage_type="s3")
-    
-    Returns:
-        True if successful, False otherwise
+    :param storage_type: "local" or "s3"
+    :param s3_prefix: S3 prefix for uploaded files (used if storage_type="s3")
+    :return: True if successful, False otherwise
     """
-    
-    # Load environment variables
     load_dotenv()
     
-    # Configuration from environment (no defaults - must be set in .env)
     osm_url = os.getenv("OSM_DOWNLOAD_URL")
     osm_filename = os.getenv("OSM_FILENAME")
     
@@ -36,64 +39,54 @@ def download_osm(storage_type="local", s3_prefix="osrm/raw"):
         logger.error("OSM_DOWNLOAD_URL and OSM_FILENAME must be set in .env file")
         return False
     
-    # Determine download location
     if storage_type == "s3":
-        # Use temp directory for S3 uploads
         temp_dir = tempfile.mkdtemp(prefix="osm_download_")
         data_dir = Path(temp_dir)
-        logger.info(f"Using temporary directory for S3 upload: {data_dir}")
+        logger.info(f"using temporary directory for S3 upload: {data_dir}")
     else:
-        # Use local data directory from environment
         raw_dir = os.getenv("DATA_RAW_DIR", "data/raw")
         data_dir = Path(raw_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
-        logger.info(f"Using local directory: {data_dir}")
+        logger.info(f"using local directory: {data_dir}")
     
     output_file = data_dir / osm_filename
     
-    # Download file
-    logger.info(f"Downloading: {osm_url}")
-    logger.info(f"Temporary target: {output_file}")
+    logger.info(f"downloading: {osm_url}")
+    logger.info(f"temporary target: {output_file}")
     
     try:
         urlretrieve(osm_url, output_file)
     except URLError as e:
-        logger.error(f"Download failed: {e}")
+        logger.error(f"download failed: {e}")
         return False
     
-    # Verify download
     if not output_file.exists():
-        logger.error("File not found after download")
+        logger.error("file not found after download")
         return False
     
     size_mb = output_file.stat().st_size / (1024 * 1024)
-    logger.success(f"Downloaded {size_mb:.2f} MB")
+    logger.success(f"downloaded {size_mb:.2f} MB")
     
-    # Handle storage
     if storage_type == "s3":
-        logger.info("Uploading to S3")
+        logger.info("uploading to S3")
         try:
             storage = S3Storage()
             s3_key = f"{s3_prefix}/{osm_filename}"
             
-            # Check if file already exists
             if storage.file_exists(s3_key):
-                logger.info(f"File already exists in S3: {s3_key}, will overwrite")
+                logger.info(f"file already exists in S3: {s3_key}, will overwrite")
             
-            # Upload to S3
             success = storage.upload_file(str(output_file), s3_key)
             
-            # Clean up temp file
             output_file.unlink()
             if output_file.parent.name.startswith("osm_download_"):
                 output_file.parent.rmdir()
             
             if success:
-                logger.success(f"Uploaded to S3: {s3_key}")
+                logger.success(f"uploaded to S3: {s3_key}")
                 
-                # List files in the prefix to confirm
                 files = storage.list_files(s3_prefix)
-                logger.info(f"Files in s3://{storage.bucket}/{s3_prefix}:")
+                logger.info(f"files in s3://{storage.bucket}/{s3_prefix}:")
                 for file in files:
                     if file.startswith(s3_prefix):
                         logger.info(f"  - {file}")
@@ -102,24 +95,26 @@ def download_osm(storage_type="local", s3_prefix="osrm/raw"):
             
         except Exception as e:
             logger.error(f"S3 upload failed: {e}")
-            # Clean up temp file
             if output_file.exists():
                 output_file.unlink()
             return False
     else:
-        logger.success(f"File saved locally: {output_file}")
+        logger.success(f"file saved locally: {output_file}")
         return True
 
 
+# ------------------------------------------------------------------------------
+# main function
+# ------------------------------------------------------------------------------
 
-def main():
+def main() -> None:
     """Main entry point with CLI argument parsing."""
-    parser = argparse.ArgumentParser(description="Download OSM data for OSRM processing")
+    parser = argparse.ArgumentParser(description="download OSM data for OSRM processing")
     parser.add_argument(
         "--storage",
         choices=["local", "s3"],
         default="local",
-        help="Storage destination: local filesystem or S3 (default: local)"
+        help="storage destination: local filesystem or S3 (default: local)"
     )
     parser.add_argument(
         "--s3-prefix",
@@ -129,8 +124,8 @@ def main():
     
     args = parser.parse_args()
     
-    logger.info("=== OSM Data Download ===")
-    logger.info(f"Storage type: {args.storage}")
+    logger.info("=== OSM data download ===")
+    logger.info(f"storage type: {args.storage}")
     if args.storage == "s3":
         logger.info(f"S3 prefix: {args.s3_prefix}")
     
@@ -140,3 +135,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# ------------------------------------------------------------------------------
+# end of download_osm.py
+# ------------------------------------------------------------------------------
