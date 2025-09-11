@@ -156,3 +156,9 @@ docker-volumes/
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# custom ignores
+.claude
+CLAUDE.md
+.dev
+.bak

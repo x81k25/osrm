@@ -29,7 +29,8 @@ def run_docker_compose(compose_file: str, service: str, timeout: int = 1800) -> 
     """Run a specific service from docker-compose file."""
     try:
         cmd = [
-            "docker-compose",
+            "docker",
+            "compose",
             "-f", compose_file,
             "up", service
         ]
@@ -69,7 +70,7 @@ def run_docker_compose(compose_file: str, service: str, timeout: int = 1800) -> 
         logger.error(f"Docker operation timed out after {timeout} seconds")
         return False
     except FileNotFoundError:
-        logger.error("docker-compose command not found. Please install Docker Compose.")
+        logger.error("docker compose command not found. Please install Docker Compose.")
         return False
     except Exception as e:
         logger.error(f"Docker operation failed: {e}")
@@ -79,7 +80,7 @@ def run_docker_compose(compose_file: str, service: str, timeout: int = 1800) -> 
 def cleanup_docker(compose_file: str) -> bool:
     """Clean up docker-compose containers and networks."""
     try:
-        cmd = ["docker-compose", "-f", compose_file, "down"]
+        cmd = ["docker", "compose", "-f", compose_file, "down"]
         logger.info(f"Cleaning up: {' '.join(cmd)}")
         
         result = subprocess.run(cmd, capture_output=True, text=True)

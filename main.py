@@ -6,9 +6,13 @@ import os
 import sys
 from datetime import datetime
 from loguru import logger
+from dotenv import load_dotenv
 from src.core.download_osm import download_osm
 from src.core.transfer import download_from_s3, upload_to_s3
 from src.core.process import cleanup_docker
+
+# Load environment variables
+load_dotenv()
 
 
 def cleanup_local_data():
@@ -16,7 +20,11 @@ def cleanup_local_data():
     from pathlib import Path
     import glob
     
-    data_dirs = ["data/raw", "data/intermediate", "data/processed"]
+    # Use environment variables for paths
+    raw_dir = os.getenv("DATA_RAW_DIR", "data/raw")
+    intermediate_dir = os.getenv("DATA_INTERMEDIATE_DIR", "data/intermediate")
+    processed_dir = os.getenv("DATA_PROCESSED_DIR", "data/processed")
+    data_dirs = [raw_dir, intermediate_dir, processed_dir]
     total_removed = 0
     
     for data_dir in data_dirs:
@@ -38,6 +46,58 @@ def cleanup_local_data():
             dir_path.mkdir(parents=True, exist_ok=True)
     
     logger.success(f"Cleanup completed: {total_removed} files removed, directories preserved")
+    return True
+
+
+def cleanup_previous_step_data(operation):
+    """
+    Remove data from previous pipeline step to save disk space.
+    
+    Args:
+        operation: Current operation being performed
+        
+    Returns:
+        True if successful, False otherwise
+    """
+    from pathlib import Path
+    import shutil
+    
+    # Use environment variables for paths
+    raw_dir = os.getenv("DATA_RAW_DIR", "data/raw")
+    intermediate_dir = os.getenv("DATA_INTERMEDIATE_DIR", "data/intermediate")
+    
+    cleanup_map = {
+        "download": [],  # No previous step to clean
+        "extract": [raw_dir],  # Clean raw data after extraction
+        "partition": [],  # Keep intermediate files as they're updated in place
+        "customize": [intermediate_dir],  # Clean intermediate files after creating processed files
+        "complete-pipeline": [raw_dir, intermediate_dir]  # Clean both raw and intermediate
+    }
+    
+    dirs_to_clean = cleanup_map.get(operation, [])
+    
+    if not dirs_to_clean:
+        logger.info(f"No cleanup needed for operation: {operation}")
+        return True
+    
+    total_removed = 0
+    for dir_path_str in dirs_to_clean:
+        dir_path = Path(dir_path_str)
+        if dir_path.exists():
+            try:
+                # Count files before removal
+                file_count = sum(1 for _ in dir_path.glob("*") if _.is_file())
+                
+                # Remove entire directory
+                shutil.rmtree(dir_path)
+                total_removed += file_count
+                logger.info(f"Removed directory: {dir_path} ({file_count} files)")
+            except Exception as e:
+                logger.warning(f"Could not remove directory {dir_path}: {e}")
+    
+    if total_removed > 0:
+        logger.success(f"Cleanup completed: {total_removed} files removed from previous step(s)")
+    
     return True
 
 
@@ -68,12 +128,13 @@ def download_only(storage_type="s3"):
     return True
 
 
-def complete_pipeline(storage_mode="local"):
+def complete_pipeline(storage_mode="local", cleanup_intermediate=False):
     """
     Run complete OSRM preprocessing pipeline.
     
     Args:
         storage_mode: "local" (keep all files local) or "s3" (upload after each step)
+        cleanup_intermediate: If True, remove intermediate files after pipeline completes
     
     Returns:
         True if successful, False otherwise
@@ -99,7 +160,9 @@ def complete_pipeline(storage_mode="local"):
         # For S3 storage, always download OSM data from S3 (overwrites local)
         if storage_mode == "s3":
             logger.info("S3 mode: Downloading OSM data from S3 for extraction (overwrites local)")
-            if not download_from_s3("osrm/raw", "data/raw", "california-latest.osm.pbf"):
+            osm_filename = os.getenv("OSM_FILENAME", "rhode-island-latest.osm.pbf")
+            raw_dir = os.getenv("DATA_RAW_DIR", "data/raw")
+            if not download_from_s3("osrm/raw", raw_dir, osm_filename):
                 logger.error("Failed to download OSM data from S3 for extraction")
                 return False
         
@@ -127,10 +190,16 @@ def complete_pipeline(storage_mode="local"):
         # Upload final processed data to S3 if using S3 storage
         if storage_mode == "s3":
             logger.info("S3 mode: Uploading final processed data to S3")
-            if not upload_to_s3("data/processed", "osrm/processed"):
+            processed_dir = os.getenv("DATA_PROCESSED_DIR", "data/processed")
+            if not upload_to_s3(processed_dir, "osrm/processed"):
                 logger.error("Failed to upload processed files to S3")
                 return False
         logger.success("Step 4 completed: OSRM customize finished")
+        
+        # Clean up intermediate files if requested
+        if cleanup_intermediate:
+            logger.info("\nCleaning up intermediate pipeline data...")
+            cleanup_previous_step_data("complete-pipeline")
         
         # Pipeline completion
         end_time = datetime.now()
@@ -146,6 +215,8 @@ def complete_pipeline(storage_mode="local"):
             logger.info("  - All files uploaded to S3 storage")
         else:
             logger.info("  - Server-ready files available in data/processed/")
+        if cleanup_intermediate:
+            logger.info("  - Intermediate files cleaned up to save disk space")
         logger.info("\nNext steps:")
         logger.info("  - Deploy OSRM routing server using processed data")
         
@@ -172,11 +243,12 @@ def download_server_data():
     
     # Ensure processed directory exists
     from pathlib import Path
-    processed_dir = Path("data/processed")
+    processed_dir = Path(os.getenv("DATA_PROCESSED_DIR", "data/processed"))
     processed_dir.mkdir(parents=True, exist_ok=True)
     
     # Download all processed files from S3
-    if not download_from_s3("osrm/processed", "data/processed"):
+    processed_dir_str = os.getenv("DATA_PROCESSED_DIR", "data/processed")
+    if not download_from_s3("osrm/processed", processed_dir_str):
         logger.error("Failed to download processed OSRM data from S3")
         return False
     
@@ -208,7 +280,7 @@ def download_server_data():
     # Display downloaded files
     import subprocess
     result = subprocess.run(
-        ["ls", "-lah", "data/processed/"],
+        ["ls", "-lah", f"{processed_dir}/"],
         capture_output=True,
         text=True
     )
@@ -217,7 +289,7 @@ def download_server_data():
     
     # Show total size
     result = subprocess.run(
-        ["du", "-sh", "data/processed/"],
+        ["du", "-sh", f"{processed_dir}/"],
         capture_output=True,
         text=True
     )
@@ -258,7 +330,7 @@ def main():
     parser.add_argument(
         "--clean-up", "-c",
         action="store_true",
-        help="Remove all local data files (keeps directories structure)"
+        help="Remove data from previous pipeline step to save disk space"
     )
     
     args = parser.parse_args()
@@ -271,7 +343,7 @@ def main():
     elif args.operation == "download-server-data":
         success = download_server_data()
     elif args.operation == "complete-pipeline":
-        success = complete_pipeline(storage_mode=args.storage)
+        success = complete_pipeline(storage_mode=args.storage, cleanup_intermediate=args.clean_up)
     elif args.operation in ["extract", "partition", "customize"]:
         # Individual OSRM processing steps with S3 storage logic
         from src.core.process import run_docker_compose_step, get_compose_file_for_step
@@ -284,13 +356,16 @@ def main():
         if args.operation == "extract" and args.storage == "s3":
             # Extract: Read from S3 (overwrite local)
             logger.info("S3 mode: Downloading OSM data from S3 for extraction")
-            if not download_from_s3("osrm/raw", "data/raw", "california-latest.osm.pbf"):
+            osm_filename = os.getenv("OSM_FILENAME", "rhode-island-latest.osm.pbf")
+            raw_dir = os.getenv("DATA_RAW_DIR", "data/raw")
+            if not download_from_s3("osrm/raw", raw_dir, osm_filename):
                 logger.error("Failed to download OSM data from S3 for extraction")
                 success = False
         elif args.operation in ["partition", "customize"]:
             # Partition/Customize: Validate local intermediate files exist
-            intermediate_dir = Path("data/intermediate")
-            required_file = intermediate_dir / "california-latest.osrm.ebg"
+            intermediate_dir = Path(os.getenv("DATA_INTERMEDIATE_DIR", "data/intermediate"))
+            osrm_region = os.getenv("OSRM_REGION", "rhode-island-latest")
+            required_file = intermediate_dir / f"{osrm_region}.osrm.ebg"
             
             if not intermediate_dir.exists() or not required_file.exists():
                 logger.error(f"Required intermediate files not found for {args.operation} operation")
@@ -309,7 +384,8 @@ def main():
         # Post-processing: Handle S3 uploads for customize step
         if success and args.storage == "s3" and args.operation == "customize":
             logger.info("S3 mode: Uploading processed data to S3")
-            if not upload_to_s3("data/processed", "osrm/processed"):
+            processed_dir = os.getenv("DATA_PROCESSED_DIR", "data/processed")
+            if not upload_to_s3(processed_dir, "osrm/processed"):
                 logger.error("Failed to upload processed data to S3")
                 success = False
     elif args.operation == "cleanup":
@@ -321,8 +397,8 @@ def main():
     
     # Run cleanup after operation if requested
     if success and args.clean_up and args.operation != "cleanup":
-        logger.info("Running post-operation cleanup...")
-        cleanup_success = cleanup_local_data()
+        logger.info("Cleaning up data from previous pipeline step...")
+        cleanup_success = cleanup_previous_step_data(args.operation)
         if not cleanup_success:
             logger.warning("Main operation succeeded but cleanup failed")
     

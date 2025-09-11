@@ -28,9 +28,13 @@ def download_osm(storage_type="local", s3_prefix="osrm/raw"):
     # Load environment variables
     load_dotenv()
     
-    # Configuration from environment
-    osm_url = os.getenv("OSM_DOWNLOAD_URL", "http://download.geofabrik.de/north-america/us/california-latest.osm.pbf")
-    osm_filename = os.getenv("OSM_FILENAME", "california-latest.osm.pbf")
+    # Configuration from environment (no defaults - must be set in .env)
+    osm_url = os.getenv("OSM_DOWNLOAD_URL")
+    osm_filename = os.getenv("OSM_FILENAME")
+    
+    if not osm_url or not osm_filename:
+        logger.error("OSM_DOWNLOAD_URL and OSM_FILENAME must be set in .env file")
+        return False
     
     # Determine download location
     if storage_type == "s3":
@@ -39,8 +43,9 @@ def download_osm(storage_type="local", s3_prefix="osrm/raw"):
         data_dir = Path(temp_dir)
         logger.info(f"Using temporary directory for S3 upload: {data_dir}")
     else:
-        # Use local data directory
-        data_dir = Path("data/raw")
+        # Use local data directory from environment
+        raw_dir = os.getenv("DATA_RAW_DIR", "data/raw")
+        data_dir = Path(raw_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
         logger.info(f"Using local directory: {data_dir}")
     
@@ -105,10 +110,6 @@ def download_osm(storage_type="local", s3_prefix="osrm/raw"):
         logger.success(f"File saved locally: {output_file}")
         return True
 
-
-def download_california_osm():
-    """Legacy wrapper for backward compatibility."""
-    return download_osm()
 
 
 def main():

@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   osrm-partition:
     image: ghcr.io/project-osrm/osrm-backend:latest

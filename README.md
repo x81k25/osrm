@@ -16,28 +16,28 @@ uv sync
 
 ```
 osrm/
-├── pyproject.toml                       # Python project configuration
+├── pyproject.toml                      # Python project configuration
 ├── README.md                           # This file
 ├── .env                                # Environment configuration
 ├── main.py                             # Main pipeline entry point
 ├── .venv/                              # Virtual environment (created by uv)
 ├── src/                                # Python source code
 │   ├── core/
-│   │   ├── download_osm.py            # OSM data download with S3 support
-│   │   ├── process.py                 # Docker orchestration for OSRM steps
-│   │   └── transfer.py                # S3 upload/download operations
+│   │   ├── download_osm.py             # OSM data download with S3 support
+│   │   ├── process.py                  # Docker orchestration for OSRM steps
+│   │   └── transfer.py                 # S3 upload/download operations
 │   └── utils/
-│       └── s3_utils.py                # S3/MinIO storage utilities
+│       └── s3_utils.py                 # S3/MinIO storage utilities
 ├── tests/                              # Test suite
-│   ├── test_s3_connectivity.py        # S3 connection tests
-│   └── test_s3_utils.py               # S3 utility tests
+│   ├── test_s3_connectivity.py         # S3 connection tests
+│   └── test_s3_utils.py                # S3 utility tests
 ├── data/                               # Data directory structure
-│   ├── raw/                           # Raw OSM data downloads
-│   ├── intermediate/                  # OSRM processing intermediate files
-│   └── processed/                     # Final server-ready OSRM files
-├── docker-compose.extract.yml         # OSRM extract step
-├── docker-compose.partition.yml       # OSRM partition step
-├── docker-compose.customize.yml       # OSRM customize step
+│   ├── raw/                            # Raw OSM data downloads
+│   ├── intermediate/                   # OSRM processing intermediate files
+│   └── processed/                      # Final server-ready OSRM files
+├── docker-compose.extract.yml          # OSRM extract step
+├── docker-compose.partition.yml        # OSRM partition step
+├── docker-compose.customize.yml        # OSRM customize step
 └── docker-compose.preprocessing.s3.yml # Legacy S3 processing (deprecated)
 ```
 
@@ -77,35 +77,34 @@ usage: main.py [-h] [--operation {download,extract,partition,customize,complete-
 
 **Complete pipeline with S3 storage:**
 ```bash
-uv run python main.py --operation complete-pipeline --storage s3 --clean-up
+uv run python main.py --operation complete-pipeline --clean-up
 ```
 
 **Individual operations:**
+
+- run individual operations; and remove data files from previous steps as we proceed
+
 ```bash
 # Download OSM data
-uv run python main.py --operation download --storage s3
+uv run python main.py --operation download --clean-up
 
 # Extract processing
-uv run python main.py --operation extract --storage local
+uv run python main.py --operation extract --clean-up
 
 # Partition processing
-uv run python main.py --operation partition --storage local
+uv run python main.py --operation partition --clean-up
 
 # Customize processing (final step)
-uv run python main.py --operation customize --storage s3
+uv run python main.py --operation customize --clean-up
 ```
 
 ### Operation Details
 
 #### 1. Download Operation
-Downloads OSM data from web and optionally uploads to S3:
+Downloads OSM data from web:
 
 ```bash
-# Download to local only
-uv run python main.py --operation download --storage local
-
-# Download to local AND upload to S3
-uv run python main.py --operation download --storage s3
+uv run python main.py --operation download
 ```
 
 #### 2. Extract Operation
@@ -113,55 +112,32 @@ Converts raw OSM data to OSRM intermediate files:
 
 ```bash
 # Process local files
-uv run python main.py --operation extract --storage local
-
-# Download from S3, process, keep intermediate files local
-uv run python main.py --operation extract --storage s3
+uv run python main.py --operation extract
 ```
-
-**Extract processing details:**
-- Duration: ~2.5 minutes for California dataset
-- Memory: ~12GB peak RAM usage
-- Processes 158M+ nodes, 16M+ ways, 7K+ relations
-- Creates 20+ intermediate files (~2.7GB total)
-- Automatic Docker cleanup after completion
 
 #### 3. Partition Operation
 Divides routing graph into cells for efficient queries:
 
 ```bash
-uv run python main.py --operation partition --storage local
+uv run python main.py --operation partition
 ```
-
-- Requires intermediate files from extract step
-- Duration: ~1 minute for California dataset
-- Creates partition files for Multi-Level Dijkstra (MLD)
 
 #### 4. Customize Operation
 Final step that prepares data for routing server:
 
 ```bash
-# Process locally
-uv run python main.py --operation customize --storage local
-
-# Process and upload final data to S3
-uv run python main.py --operation customize --storage s3
+uv run python main.py --operation customize
 ```
-
-- Duration: ~20 seconds for California dataset
-- Creates server-ready files in `data/processed/`
-- Generates MLD graph (.mldgr) and routing cells
-- In S3 mode: uploads ~4.2GB of processed data to S3
 
 #### 5. Complete Pipeline
 Runs all steps in sequence (download → extract → partition → customize):
 
 ```bash
 # Full pipeline with local storage
-uv run python main.py --operation complete-pipeline --storage local
+uv run python main.py --operation complete-pipeline 
 
 # Full pipeline with S3 storage + cleanup
-uv run python main.py --operation complete-pipeline --storage s3 --clean-up
+uv run python main.py --operation complete-pipeline --clean-up
 ```
 
 **S3 Pipeline Flow:**
@@ -221,29 +197,6 @@ Intermediate Files (2.7GB)
 Processed Files (4.2GB)
 ```
 
-**Directory Structure:**
-```
-data/
-├── raw/                           # Downloaded OSM data  
-│   └── california-latest.osm.pbf  # Raw OpenStreetMap file (1.2GB)
-├── intermediate/                   # OSRM processing intermediate files (2.7GB)
-│   ├── california-latest.osrm.ebg        # Edge-based graph (489MB)
-│   ├── california-latest.osrm.geometry   # Route geometry (703MB)
-│   ├── california-latest.osrm.cnbg       # Contracted node-based graph (90MB)
-│   ├── california-latest.osrm.nbg_nodes  # Node-based graph nodes (230MB) 
-│   ├── california-latest.osrm.edges      # Graph edges (142MB)
-│   ├── california-latest.osrm.enw        # Edge node weights (127MB)
-│   ├── california-latest.osrm.partition  # Partition data (85MB)
-│   └── [15+ other processing files]      # Various intermediate files
-└── processed/                     # Server-ready files (4.2GB)
-    ├── california-latest.osrm.mldgr      # Multi-Level Dijkstra graph (510MB)
-    ├── california-latest.osrm.cell_metrics # Cell metrics (1GB)
-    ├── california-latest.osrm.geometry   # Route geometry (703MB)
-    ├── california-latest.osrm.ebg        # Edge-based graph (489MB)
-    ├── california-latest.osrm.nbg_nodes  # Node-based graph nodes (230MB)
-    └── [20+ other server files]          # All files needed by osrm-routed
-```
-
 ## Testing
 
 Run the test suite to verify S3 connectivity:
@@ -265,22 +218,6 @@ uv run pytest -v
 - **Docker**: OSRM preprocessing using official `ghcr.io/project-osrm/osrm-backend:latest`
 - **Storage**: Flexible local/S3 modes with automatic lifecycle management
 - **Processing**: Complete Multi-Level Dijkstra (MLD) pipeline
-
-**Key Features:**
-- Consolidated single-command interface
-- Automatic Docker container lifecycle management  
-- Efficient S3 interaction (download for extract, upload final data)
-- Error handling and validation for missing dependencies
-- Post-operation cleanup with directory preservation
-- Support for car/foot/bicycle routing profiles
-- Configurable timeouts and processing parameters
-
-**Performance (California Dataset):**
-- Download: ~1.5 minutes (1.2GB OSM data)
-- Extract: ~2.5 minutes (12GB peak RAM, creates 2.7GB intermediate files)
-- Partition: ~1 minute (creates routing cells)
-- Customize: ~20 seconds (creates 4.2GB server-ready files)
-- **Total pipeline**: ~6 minutes + S3 transfer time
 
 ## Production Deployment
 
