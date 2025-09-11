@@ -5,12 +5,27 @@
 
 set +e
 
-# Configuration
-OSRM_HOST="192.168.50.2"
-OSRM_PORT="32050"
+# Load environment variables from .env file
+if [ -f "$(dirname "$0")/../.env" ]; then
+    export $(grep -v '^#' "$(dirname "$0")/../.env" | xargs)
+fi
+
+# Configuration - use environment variables with defaults
+OSRM_HOST="${OSRM_HOST:-127.0.0.1}"
+OSRM_PORT="${OSRM_PORT:-5050}"
 BASE_URL="http://${OSRM_HOST}:${OSRM_PORT}"
 PROFILE="driving"
 API_VERSION="v1"
+
+# Check if OSRM_REGION is compatible with test coordinates
+if [[ "${OSRM_REGION}" != "california" && "${OSRM_REGION}" != "us" ]]; then
+    print_error "Test coordinates are for California/US region, but OSRM_REGION is set to '${OSRM_REGION}'"
+    echo "This test suite uses San Francisco Bay Area coordinates which may not work with other regions."
+    echo "Either:"
+    echo "  1. Change OSRM_REGION in .env to 'california' or 'us'"
+    echo "  2. Update test coordinates in this script for your region"
+    exit 1
+fi
 
 # Test coordinates (San Francisco area)
 SF_COORDS="-122.4194,37.7749"
@@ -71,7 +86,7 @@ test_endpoint() {
 print_header "Server Health Check"
 if ! curl -s "$BASE_URL" >/dev/null 2>&1; then
     print_error "OSRM server is not responding at $BASE_URL"
-    echo "Make sure the server is running with: docker-compose -f docker-compose.server.yml up -d"
+    echo "Make sure the server is running with: docker compose -f docker-compose.server.yml up -d"
     exit 1
 fi
 print_success "Server is responding"
@@ -155,8 +170,8 @@ test_endpoint \
 print_header "Tile Service Tests"
 
 test_endpoint \
-    "$BASE_URL/tile/$API_VERSION/$PROFILE/10/163/395.mvt" \
-    "Vector tile request (SF area, zoom 10)"
+    "$BASE_URL/tile/$API_VERSION/$PROFILE/tile(1310,3166,13).mvt" \
+    "Vector tile request (SF area, zoom 13 - minimum supported)"
 
 # Error condition tests
 print_header "Error Condition Tests"
@@ -166,10 +181,8 @@ test_endpoint \
     "Invalid coordinates should return 400" \
     400
 
-test_endpoint \
-    "$BASE_URL/route/$API_VERSION/invalid_profile/$SF_COORDS;$OAKLAND_COORDS" \
-    "Invalid profile should return 400" \
-    400
+# Note: OSRM accepts any profile name in URL path - profile validation doesn't happen at URL level
+# Removed invalid profile test as OSRM doesn't validate profile names in the URL
 
 # Summary
 print_header "Test Summary"

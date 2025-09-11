@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Generic S3 transfer operations for OSRM pipeline steps."""
+"""generic S3 transfer operations for OSRM pipeline steps"""
 
+# standard library imports
 import argparse
 import sys
 from pathlib import Path
 
+# third-party imports
 from loguru import logger
 
+# local imports
 from src.utils.s3_utils import S3Storage
 
 
@@ -15,8 +18,8 @@ from src.utils.s3_utils import S3Storage
 # ------------------------------------------------------------------------------
 
 def download_from_s3(
-    s3_path: str, 
-    local_path: str, 
+    s3_path: str,
+    local_path: str,
     filename: str = None
 ) -> bool:
     """
@@ -57,8 +60,8 @@ def download_from_s3(
 
 
 def upload_to_s3(
-    local_path: str, 
-    s3_path: str, 
+    local_path: str,
+    s3_path: str,
     filename: str = None
 ) -> bool:
     """
@@ -131,7 +134,7 @@ def main() -> bool:
     
     args = parser.parse_args()
     
-    logger.info("=== S3 transfer operation ===")
+    logger.info("starting S3 transfer operation")
     logger.info(f"operation: {args.operation}")
     logger.info(f"S3 path: {args.s3_path}")
     logger.info(f"local path: {args.local_path}")

@@ -1,4 +1,4 @@
-"""Test S3 utility functions."""
+"""test S3 utility functions"""
 
 import tempfile
 from pathlib import Path
@@ -7,7 +7,7 @@ from src.utils.s3_utils import S3Storage
 
 
 def test_s3_storage_init():
-    """Test S3Storage initialization."""
+    """test S3Storage initialization"""
     storage = S3Storage()
     assert storage.endpoint
     assert storage.access_key
@@ -16,7 +16,7 @@ def test_s3_storage_init():
 
 
 def test_upload_download_file():
-    """Test uploading and downloading a file."""
+    """test uploading and downloading a file"""
     storage = S3Storage()
     
     # Create a temporary test file
@@ -55,7 +55,7 @@ def test_upload_download_file():
 
 
 def test_list_files():
-    """Test listing files in S3."""
+    """test listing files in S3"""
     storage = S3Storage()
     
     # Create test files
@@ -82,7 +82,7 @@ def test_list_files():
 
 
 def test_folder_creation():
-    """Test creating folders in S3."""
+    """test creating folders in S3"""
     storage = S3Storage()
     
     # Create folder
@@ -97,7 +97,7 @@ def test_folder_creation():
 
 
 def test_file_info():
-    """Test getting file metadata."""
+    """test getting file metadata"""
     storage = S3Storage()
     
     # Create test file
@@ -121,7 +121,7 @@ def test_file_info():
 
 
 def test_nonexistent_file():
-    """Test operations on nonexistent files."""
+    """test operations on nonexistent files"""
     storage = S3Storage()
     
     # Check nonexistent file

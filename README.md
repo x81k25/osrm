@@ -1,67 +1,136 @@
 # OSRM Preprocessing Pipeline
 
-Complete Python/Docker pipeline for downloading and preprocessing OpenStreetMap data for OSRM (Open Source Routing Machine). Supports both local and S3 storage with automated Docker lifecycle management.
+complete Python/Docker pipeline for downloading and preprocessing OpenStreetMap data for OSRM (Open Source Routing Machine). Primarily supports local storage with automated Docker lifecycle management.
 
-## Setup
-
-```bash
-# Create virtual environment
-uv venv
-
-# Install dependencies
-uv sync
-```
-
-## Project Structure
+## Project structure
 
 ```
 osrm/
-├── pyproject.toml                      # Python project configuration
-├── README.md                           # This file
-├── .env                                # Environment configuration
-├── main.py                             # Main pipeline entry point
-├── .venv/                              # Virtual environment (created by uv)
-├── src/                                # Python source code
+├── pyproject.toml                      # python project configuration
+├── README.md                           # this file
+├── .env                                # environment configuration
+├── main.py                             # main pipeline entry point
+├── .venv/                              # virtual environment (created by uv)
+├── src/                                # python source code
 │   ├── core/
-│   │   ├── download_osm.py             # OSM data download with S3 support
-│   │   ├── process.py                  # Docker orchestration for OSRM steps
+│   │   ├── download_osm.py             # OSM data download
+│   │   ├── process.py                  # docker orchestration for OSRM steps
 │   │   └── transfer.py                 # S3 upload/download operations
 │   └── utils/
-│       └── s3_utils.py                 # S3/MinIO storage utilities
-├── tests/                              # Test suite
-│   ├── test_s3_connectivity.py         # S3 connection tests
-│   └── test_s3_utils.py                # S3 utility tests
-├── data/                               # Data directory structure
-│   ├── raw/                            # Raw OSM data downloads
+│       └── s3_utils.py                 # S3/MinIO storage utilities 
+├── tests/                              # test suite
+├── data/                               # data directory structure
+│   ├── raw/                            # raw OSM data downloads
 │   ├── intermediate/                   # OSRM processing intermediate files
-│   └── processed/                      # Final server-ready OSRM files
+│   └── processed/                      # final server-ready OSRM files
 ├── docker-compose.extract.yml          # OSRM extract step
 ├── docker-compose.partition.yml        # OSRM partition step
 ├── docker-compose.customize.yml        # OSRM customize step
-└── docker-compose.preprocessing.s3.yml # Legacy S3 processing (deprecated)
+└── docker-compose.preprocessing.s3.yml # legacy S3 processing (deprecated)
 ```
 
-## Environment Configuration
+## Setup
 
-Copy and configure the `.env` file with your settings:
+### Dependencies
+
+Install required packages on a fresh Linux system:
+
+**Ubuntu/Debian:**
+```bash
+# Update package index
+sudo apt-get update
+
+# Install Docker and Docker Compose plugin
+sudo apt-get install -y docker.io docker-compose-plugin
+
+# Install additional utilities
+sudo apt-get install -y git curl
+
+# Install uv (Python package manager)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Add current user to docker group (requires logout/login to take effect)
+sudo usermod -aG docker $USER
+```
+
+**Amazon Linux 2023:**
+```bash
+# Update package index
+sudo yum update -y
+
+# Install Docker and Docker Compose plugin
+sudo yum install -y docker docker-compose-plugin
+
+# Install additional utilities
+sudo yum install -y git curl
+
+# Install uv (Python package manager)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Enable and start Docker service
+sudo systemctl enable --now docker
+
+# Add current user to docker group (requires logout/login to take effect)
+sudo usermod -aG docker $USER
+```
+
+**Note:** After adding your user to the docker group, log out and log back in for the changes to take effect.
+
+- install dependencies and configure virtual environment
 
 ```bash
-# OSM Download Configuration
+uv sync
+```
+
+## environment configuration
+
+- configure the `.env` file with your settings
+- settings below shown for California
+
+```bash
+# ------------------------------------------------------------------------------
+# osrm preprocessing
+# ------------------------------------------------------------------------------
+
+# OSM download configuration
 OSM_DOWNLOAD_URL=http://download.geofabrik.de/north-america/us/california-latest.osm.pbf
-OSM_FILENAME=california-latest.osm.pbf
+
+# OSRM processing configuration
 OSRM_PROFILE=car
-OSRM_REGION=california-latest
+OSRM_REGION=california
 
-# Data Directory Structure  
-DATA_RAW_DIR=data/raw
-DATA_INTERMEDIATE_DIR=data/intermediate
-DATA_PROCESSED_DIR=data/processed
+# data directory structure
+OSRM_DATA_DIR=./data
 
-# S3 Storage Configuration
-S3_ENDPOINT=your-minio-endpoint:port
-S3_ACCESS_KEY=your-access-key
-S3_SECRET_KEY=your-secret-key
-S3_BUCKET=dev
+# docker container user (UID:GID)
+# use current user to avoid permission issues with file ownership
+DOCKER_USER=1000:1001
+
+# docker logging configuration
+DOCKER_LOG_LEVEL=INFO
+
+# ------------------------------------------------------------------------------
+# osrm api-server
+# ------------------------------------------------------------------------------
+
+# server network configuration
+OSRM_PORT=5000
+
+# algorithm configuration
+OSRM_ALGORITHM=mld
+
+# ------------------------------------------------------------------------------
+# s3 storage env vars -- currently not used
+# ------------------------------------------------------------------------------
+
+# S3 storage configuration (Non-Sensitive)
+S3_REGION=<your-region>
+S3_BUCKET=<your-bucket-name>
+
+# S3-compatible storage credentials
+S3_ENDPOINT=<your-minio-endpoint:port>
+S3_ACCESS_KEY=<your-access-key>
+S3_SECRET_KEY=<your-secret-key>
 ```
 
 ## Usage
@@ -69,217 +138,206 @@ S3_BUCKET=dev
 The pipeline provides a single Python entry point with multiple operation modes:
 
 ```bash
-usage: main.py [-h] [--operation {download,extract,partition,customize,complete-pipeline,cleanup}]
-               [--storage {local,s3}] [--profile {car,foot,bicycle}] [--timeout TIMEOUT] [--clean-up]
+usage: main.py [-h] [--operation {download,extract,partition,customize,complete-pipeline,download-server-data}]
+               [--storage {local,s3}] [--profile {car,foot,bicycle}] [--timeout TIMEOUT] 
+               [--retain-copy] [--clean-up]
 ```
 
-### Quick Start
+### Quick start
 
 **Complete pipeline:**
 ```bash
-uv run python main.py --operation complete-pipeline --clean-up
+# default: runs complete pipeline with automatic cleanup; but leaves processed files in place
+uv run python main.py
+
+# explicit complete pipeline
+uv run python main.py --operation complete-pipeline --storage local
+
+# complete pipeline with full cleanup afterwards (removes all files and directories)
+uv run python main.py --clean-up
 ```
 
 **Individual operations:**
 
-- run individual operations; and remove data files from previous steps as we proceed
+- run individual operations with automatic incremental cleanup by default
 
 ```bash
-# Download OSM data
-uv run python main.py --operation download --clean-up
+# download OSM data
+uv run python main.py --operation download --storage local
 
-# Extract processing
-uv run python main.py --operation extract --clean-up
+# extract processing
+uv run python main.py --operation extract --storage local
 
-# Partition processing
-uv run python main.py --operation partition --clean-up
+# partition processing
+uv run python main.py --operation partition --storage local
 
-# Customize processing (final step)
-uv run python main.py --operation customize --clean-up
+# customize processing (final step)
+uv run python main.py --operation customize --storage local
 ```
 
-### Operation Details
+### Operation details
 
-#### 1. Download Operation
-Downloads OSM data from web:
+#### 1. Download operation
+downloads OSM data from web:
 
 ```bash
-uv run python main.py --operation download
+uv run python main.py --operation download --storage local
 ```
 
-#### 2. Extract Operation
-Converts raw OSM data to OSRM intermediate files:
+#### 2. Extract operation
+converts raw OSM data to OSRM intermediate files:
 
 ```bash
-# Process local files
-uv run python main.py --operation extract
+# process local files
+uv run python main.py --operation extract --storage local
 ```
 
-#### 3. Partition Operation
-Divides routing graph into cells for efficient queries:
+#### 3. Partition operation
+divides routing graph into cells for efficient queries:
 
 ```bash
-uv run python main.py --operation partition
+uv run python main.py --operation partition --storage local
 ```
 
-#### 4. Customize Operation
-Final step that prepares data for routing server:
+#### 4. Customize operation
+final step that prepares data for routing server:
 
 ```bash
-uv run python main.py --operation customize
+uv run python main.py --operation customize --storage local
 ```
 
-#### 5. Complete Pipeline
-Runs all steps in sequence (download → extract → partition → customize):
+#### 5. Complete pipeline
+runs all steps in sequence (download → extract → partition → customize):
 
 ```bash
-# Full pipeline with local storage
-uv run python main.py --operation complete-pipeline 
+# full pipeline (default operation)
+uv run python main.py
 
-# Full pipeline with S3 storage + cleanup
-uv run python main.py --operation complete-pipeline --clean-up
+# retain all intermediate files
+uv run python main.py --retain-copy
+
+# complete cleanup after pipeline
+uv run python main.py --clean-up
 ```
 
-**S3 Pipeline Flow:**
-1. Download OSM data → upload to S3
-2. Download from S3 → extract processing → keep intermediate local
-3. Partition processing (uses local intermediate)
-4. Customize processing → upload processed data to S3
-5. Optional: cleanup all local files
-
-#### 6. Cleanup Operation
-Removes all local data files while preserving directory structure:
+#### 6. Cleanup functionality
+The `--clean-up` flag completely removes all files and directories from OSRM_DATA_DIR, preserving only the `.gitkeep` file:
 
 ```bash
-# Standalone cleanup
-uv run python main.py --operation cleanup
+# cleanup-only mode (skips all operations, runs cleanup only)
+uv run python main.py --clean-up
 
-# Auto-cleanup after any operation
+# run operation then complete cleanup (removes everything)
 uv run python main.py --operation extract --clean-up
 ```
 
-### Storage Modes
+### Storage modes
 
-**Local Storage (`--storage local`):**
+**Local storage (`--storage local`):**
 - All files remain on local filesystem
 - Fastest processing (no network transfers)
 - Requires local disk space (~8GB for California)
+- **Currently the only supported storage mode**
 
-**S3 Storage (`--storage s3`):**
-- Efficient S3 interaction (download for extract, upload final data)
-- Suitable for production/cloud deployments  
-- Requires S3/MinIO credentials in `.env`
+**S3 storage (`--storage s3`) - NOT WORKING:**
+- ~~Efficient S3 interaction (download for extract, upload final data)~~
+- ~~Suitable for production/cloud deployments~~
+- ~~Requires S3/MinIO credentials in `.env`~~
+- **This functionality is currently not working and should not be used**
 
-### Additional Options
+### Additional options
 
 ```bash
-# Routing profiles
---profile car          # Car routing (default)  
---profile foot         # Walking/hiking routes
---profile bicycle      # Cycling routes
+# routing profiles
+--profile car          # car routing (default)  
+--profile foot         # walking/hiking routes
+--profile bicycle      # cycling routes
 
-# Processing timeout
---timeout 3600         # Seconds to wait for Docker operations (default: 3600)
+# processing timeout
+--timeout 3600         # seconds to wait for Docker operations (default: 3600)
 
-# Post-operation cleanup
---clean-up            # Remove local files after operation completes
-```
-
-## Data Flow & File Structure
-
-The pipeline processes data through three distinct phases:
-
-```
-Raw OSM Data (1.2GB)
-       ↓
-Intermediate Files (2.7GB) 
-       ↓
-Processed Files (4.2GB)
+# cleanup options
+--retain-copy          # retain data from previous pipeline steps (default: auto-cleanup)
+--clean-up             # completely delete all data files and directories after operations (preserves only .gitkeep)
 ```
 
 ## Testing
 
-Run the test suite to verify S3 connectivity:
+Run the test suite:
 ```bash
-# Test S3 connectivity
-uv run pytest tests/test_s3_connectivity.py -v
-
-# Test S3 utilities  
-uv run pytest tests/test_s3_utils.py -v
-
-# Run all tests
-uv run pytest -v
+# run basic tests (non-S3)
+uv run pytest -v --ignore=tests/test_s3_connectivity.py --ignore=tests/test_s3_utils.py
 ```
 
 ## Architecture
 
-**Hybrid Python/Docker Pipeline:**
-- **Python**: Fast OSM downloads, S3 transfers, and Docker orchestration
+**Hybrid Python/Docker pipeline:**
+- **Python**: Fast OSM downloads and Docker orchestration
 - **Docker**: OSRM preprocessing using official `ghcr.io/project-osrm/osrm-backend:latest`
-- **Storage**: Flexible local/S3 modes with automatic lifecycle management
+- **Storage**: Local storage with automatic lifecycle management
 - **Processing**: Complete Multi-Level Dijkstra (MLD) pipeline
 
-## Production Deployment
+## Production deployment
 
-The processed files are ready for OSRM routing server deployment:
+the processed files are ready for OSRM routing server deployment:
 
 ```bash
-# Start OSRM routing server (example)
+# start OSRM routing server (example)
 docker run -t -i -p 5000:5000 -v "${PWD}/data/processed:/data" \
   ghcr.io/project-osrm/osrm-backend:latest osrm-routed \
   --algorithm mld /data/california-latest.osrm
 ```
 
-**S3 Deployment:**
-- Raw data: `s3://dev/osrm/raw/california-latest.osm.pbf`
-- Processed data: `s3://dev/osrm/processed/` (25 files, 4.2GB total)
+**Local deployment:**
+- raw data: `data/raw/california-latest.osm.pbf`
+- processed data: `data/processed/` (25 files, 4.2GB total)
 
-The pipeline is designed for easy portability to AWS EC2 or other containerized environments.
+- the pipeline is designed for easy portability to containerized environments.
 
-## OSRM Server Deployment
+## OSRM server deployment
 
-After preprocessing, the OSRM routing server can be deployed using either Docker Compose (local development) or Kubernetes (production).
+- after preprocessing, the OSRM routing server can be deployed using either Docker Compose (local development) or Kubernetes (production).
 
-### ArgoCD Deployment (Recommended)
+### ArgoCD deployment (recommended)
 
-Deploy OSRM using GitOps with ArgoCD for better visibility and management:
+- deploy OSRM using GitOps with ArgoCD for better visibility and management:
 
 ```bash
-# Deploy via ArgoCD ApplicationSet
+# deploy via ArgoCD ApplicationSet
 kubectl apply -f osrm-appset.yaml
 
-# Check ArgoCD application status
+# check ArgoCD application status
 kubectl get application osrm-server -n argocd
 kubectl get applicationset osrm-appset -n argocd
 
-# View application in ArgoCD UI for container status and health
+# view application in ArgoCD UI for container status and health
 # ArgoCD provides real-time pod status, sync state, and deployment history
 
-# Delete ArgoCD deployment
+# delete ArgoCD deployment
 kubectl delete applicationset osrm-appset -n argocd
 ```
 
-**ArgoCD Features:**
-- **GitOps Workflow**: Automatic sync from git repository changes
-- **Container Visibility**: Real-time pod status and health monitoring in ArgoCD UI
-- **Image Updates**: Automatic image digest updates via ArgoCD Image Updater
-- **Self-Healing**: Automatic correction of configuration drift
+**ArgoCD features:**
+- **GitOps workflow**: Automatic sync from git repository changes
+- **Container visibility**: Real-time pod status and health monitoring in ArgoCD UI
+- **Image updates**: Automatic image digest updates via ArgoCD Image Updater
+- **Self-healing**: Automatic correction of configuration drift
 
-### Direct Kubernetes Deployment (Alternative)
+### direct Kubernetes deployment (alternative)
 
 ```bash
-# Direct kubectl deployment (without ArgoCD)
+# direct kubectl deployment (without ArgoCD)
 kubectl apply -f k8s-deployment.yaml
 kubectl apply -f service.yaml
 
-# Check deployment status
+# check deployment status
 kubectl get pods -n experiments -l app=osrm-server
 kubectl get service osrm-server-nodeport -n experiments
 
-# View server logs
+# view server logs
 kubectl logs -l app=osrm-server -n experiments
 
-# Delete deployment
+# delete deployment
 kubectl delete -f k8s-deployment.yaml -f service.yaml
 ```
 
@@ -287,35 +345,32 @@ kubectl delete -f k8s-deployment.yaml -f service.yaml
 - **External**: `http://192.168.50.2:32050` (NodePort for client access)
 - **Internal**: `osrm-server.experiments.svc.cluster.local:5000` (ClusterIP for internal services)
 
-### Docker Compose Deployment (Development)
+### Docker Compose deployment (development)
 
 ```bash
-# Start OSRM server with docker-compose
-docker-compose -f docker-compose.server.yml up -d
+# start OSRM server with docker compose
+docker compose -f docker-compose.server.yml up -d
 
-# Check server status
-docker-compose -f docker-compose.server.yml logs
+# check server status
+docker compose -f docker-compose.server.yml logs
 
-# Stop server
-docker-compose -f docker-compose.server.yml down
+# stop server
+docker compose -f docker-compose.server.yml down
 ```
 
-### Server Configuration
+### Server configuration
 
-The server uses environment variables from `.env`:
+the server uses environment variables from `.env`:
 
 ```bash
-# Server Configuration
-OSRM_PORT=5000                    # Server port
-OSRM_THREADS=4                    # Processing threads
-OSRM_MAX_LOCATIONS_TRIP=100       # Max locations for trip service
-OSRM_MAX_LOCATIONS_VIAROUTE=100   # Max locations for route service
-OSRM_ALGORITHM=mld                # Routing algorithm (Multi-Level Dijkstra)
+# server configuration
+OSRM_PORT=5000                    # server port
+OSRM_ALGORITHM=mld                # routing algorithm (Multi-Level Dijkstra)
 ```
 
-### API Endpoints
+### API endpoints
 
-The OSRM server provides a comprehensive HTTP API for routing and navigation services:
+the OSRM server provides a comprehensive HTTP API for routing and navigation services:
 
 #### Base URLs
 ```bash
@@ -326,11 +381,11 @@ http://192.168.50.2:32050
 http://localhost:5000
 ```
 
-#### Available Services
+#### Available services
 
-**1. Route Service - `/route/v1/driving/{coordinates}`**
+**1. Route service - `/route/v1/driving/{coordinates}`**
 
-The route service calculates the fastest route between coordinates with detailed navigation information.
+the route service calculates the fastest route between coordinates with detailed navigation information.
 
 ```bash
 # Basic route between two points (SF to Oakland)
@@ -354,9 +409,9 @@ curl "http://192.168.50.2:32050/route/v1/driving/-122.4194,37.7749;-122.2711,37.
 # Returns: Route through multiple waypoints with leg-by-leg breakdown
 ```
 
-**2. Nearest Service - `/nearest/v1/driving/{coordinates}`**
+**2. Nearest service - `/nearest/v1/driving/{coordinates}`**
 
-Finds the nearest road network point to given coordinates.
+finds the nearest road network point to given coordinates.
 
 ```bash
 # Find nearest road point to SF coordinates
@@ -368,7 +423,7 @@ curl "http://192.168.50.2:32050/nearest/v1/driving/-122.4194,37.7749?number=3"
 # Returns: Array of 3 closest routable points
 ```
 
-**3. Table Service - `/table/v1/driving/{coordinates}` (Origin-Destination Matrix)**
+**3. Table service - `/table/v1/driving/{coordinates}` (origin-destination matrix)**
 
 Computes distance and duration matrices between multiple points. This service generates **origin-destination matrices** that show travel times and distances from every origin to every destination - perfect for logistics, route optimization, fleet management, and delivery planning.
 
@@ -386,9 +441,9 @@ curl "http://192.168.50.2:32050/table/v1/driving/-122.4194,37.7749;-122.2711,37.
 # Returns: Separate distance and duration arrays for analysis
 ```
 
-**4. Match Service - `/match/v1/driving/{coordinates}` (GPS Trace Matching)**
+**4. Match service - `/match/v1/driving/{coordinates}` (GPS trace matching)**
 
-Matches GPS traces to road network - essential for cleaning noisy GPS data.
+matches GPS traces to road network - essential for cleaning noisy GPS data.
 
 ```bash
 # GPS trace matching with noisy coordinates
@@ -400,9 +455,9 @@ curl "http://192.168.50.2:32050/match/v1/driving/-122.4194,37.7749;-122.4190,37.
 # Returns: Full route geometry and detailed navigation instructions
 ```
 
-**5. Trip Service - `/trip/v1/driving/{coordinates}` (Traveling Salesman Optimization)**
+**5. Trip service - `/trip/v1/driving/{coordinates}` (traveling salesman optimization)**
 
-Solves traveling salesman problem to find optimal visit order for multiple locations.
+solves traveling salesman problem to find optimal visit order for multiple locations.
 
 ```bash
 # Trip optimization for 4 cities (finds optimal order)
@@ -414,7 +469,24 @@ curl "http://192.168.50.2:32050/trip/v1/driving/-122.4194,37.7749;-122.2711,37.8
 # Returns: Optimized route starting at first point, ending at last point
 ```
 
-#### Common Parameters
+**6. Tile service - `/tile/v1/driving/tile(x,y,z).mvt` (debug vector tiles)**
+
+generates Mapbox Vector Tiles for debugging and visualizing the routing graph.
+
+```bash
+# Vector tile for San Francisco area (zoom level 13)
+curl "http://192.168.50.2:32050/tile/v1/driving/tile(1310,3166,13).mvt"
+# Returns: Binary Mapbox Vector Tile (.mvt) with routing graph data
+
+# Notes:
+# - Requires zoom level 12 or higher (OSRM limitation)
+# - URL format: tile(x,y,z).mvt where x,y,z follow standard web map tile coordinates
+# - Returns binary protobuf data (application/x-protobuf)
+# - Primarily for debugging routing graphs, not optimized for general map rendering
+# - Contains two layers: 'speeds' and 'turns' with road geometries and metadata
+```
+
+#### Common parameters
 
 - `overview`: Geometry overview (`full`, `simplified`, `false`)
 - `steps`: Include turn-by-turn navigation (`true`, `false`)
@@ -422,7 +494,7 @@ curl "http://192.168.50.2:32050/trip/v1/driving/-122.4194,37.7749;-122.2711,37.8
 - `annotations`: Additional metadata (`duration`, `distance`, `speed`)
 - `geometries`: Response geometry format (`polyline`, `polyline6`, `geojson`)
 
-#### Response Format
+#### Response format
 
 All endpoints return JSON responses with this structure:
 ```json
@@ -433,7 +505,7 @@ All endpoints return JSON responses with this structure:
 }
 ```
 
-### Testing the Server
+### Testing the server
 
 Run the comprehensive test suite to verify all endpoints:
 
@@ -451,27 +523,20 @@ bash tests/test_osrm_endpoints.sh
 # Table service (distance/duration matrix)
 # Match service (GPS trace matching)
 # Trip service (traveling salesman optimization)
-# Tile service (vector tiles)
-# Error handling (invalid coordinates/profiles)
+# Tile service (vector tiles with correct URL format and zoom requirements)
+# Error handling (invalid coordinates)
 ```
 
-### Example Coordinates (California)
+### Example coordinates (California)
 
-The test suite and examples use these California coordinates:
-- **San Francisco**: `-122.4194,37.7749`
-- **Oakland**: `-122.2711,37.8044`
-- **San Jose**: `-121.8863,37.3382`
-- **Berkeley**: `-122.2585,37.8716`
+- the test suite and examples use these California coordinates:
+  - **San Francisco**: `-122.4194,37.7749`
+  - **Oakland**: `-122.2711,37.8044`
+  - **San Jose**: `-121.8863,37.3382`
+  - **Berkeley**: `-122.2585,37.8716`
 
-### Performance & Resources
-
-- **Memory Usage**: Server loads ~4.2GB dataset into memory
-- **Startup Time**: ~30-45 seconds to fully load California dataset
-- **Concurrent Requests**: Supports multiple simultaneous routing requests
-- **Algorithm**: Multi-Level Dijkstra (MLD) for optimal performance
-
-### API Documentation
+### API documentation
 
 For detailed API documentation and additional parameters:
-- **Official OSRM API Docs**: https://project-osrm.org/docs/v5.24.0/api/
-- **GitHub Documentation**: https://github.com/Project-OSRM/osrm-backend/blob/master/docs/http.md
+- **Official OSRM API docs**: https://project-osrm.org/docs/v5.24.0/api/
+- **GitHub documentation**: https://github.com/Project-OSRM/osrm-backend/blob/master/docs/http.md

@@ -28,8 +28,8 @@ spec:
         command: ["osrm-routed"]
         args:
           - "--algorithm"
-          - "mld"
-          - "/data/california-latest.osrm"
+          - "$(OSRM_ALGORITHM)"
+          - "/data/$(OSRM_REGION)-latest.osrm"
         envFrom:
         - configMapRef:
             name: osrm-env
@@ -47,5 +47,5 @@ spec:
       volumes:
       - name: osrm-data
         hostPath:
-          path: /infra/k8s-manifests/experiments/osrm/data/processed
+          path: /infra/experiments/osrm/data/processed
           type: Directory

@@ -6,10 +6,7 @@ services:
     ports:
       - "${OSRM_PORT:-5000}:5000"
     volumes:
-      - "/infra/k8s-manifests/experiments/osrm/data/processed:/data:ro"
-    command: osrm-routed --algorithm mld /data/california-latest.osrm
-    environment:
-      - OSRM_THREADS=${OSRM_THREADS:-4}
-      - OSRM_MAX_LOCATIONS_TRIP=${OSRM_MAX_LOCATIONS_TRIP:-100}
-      - OSRM_MAX_LOCATIONS_VIAROUTE=${OSRM_MAX_LOCATIONS_VIAROUTE:-100}
+      - "${OSRM_DATA_DIR:-./data}/processed:/data:ro"
+    command: osrm-routed --algorithm ${OSRM_ALGORITHM:-mld} /data/${OSRM_REGION:-mexico}-latest.osrm
+    environment: []
     restart: unless-stopped

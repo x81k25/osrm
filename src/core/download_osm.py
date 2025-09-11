@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Download OSM data for OSRM processing with local or S3 storage."""
+"""download OSM data for OSRM processing with local or S3 storage"""
 
+# standard library imports
 import argparse
 import os
 import sys
@@ -9,9 +10,11 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlretrieve
 
+# third-party imports
 from dotenv import load_dotenv
 from loguru import logger
 
+# local imports
 from src.utils.s3_utils import S3Storage
 
 
@@ -33,18 +36,22 @@ def download_osm(
     load_dotenv()
     
     osm_url = os.getenv("OSM_DOWNLOAD_URL")
-    osm_filename = os.getenv("OSM_FILENAME")
+    osrm_region = os.getenv("OSRM_REGION")
     
-    if not osm_url or not osm_filename:
-        logger.error("OSM_DOWNLOAD_URL and OSM_FILENAME must be set in .env file")
+    if not osm_url or not osrm_region:
+        logger.error("OSM_DOWNLOAD_URL and OSRM_REGION must be set in .env file")
         return False
+    
+    # derive filename from region
+    osm_filename = f"{osrm_region}-latest.osm.pbf"
     
     if storage_type == "s3":
         temp_dir = tempfile.mkdtemp(prefix="osm_download_")
         data_dir = Path(temp_dir)
         logger.info(f"using temporary directory for S3 upload: {data_dir}")
     else:
-        raw_dir = os.getenv("DATA_RAW_DIR", "data/raw")
+        data_base_dir = os.getenv("OSRM_DATA_DIR", "./data")
+        raw_dir = os.path.join(data_base_dir, "raw")
         data_dir = Path(raw_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
         logger.info(f"using local directory: {data_dir}")
@@ -108,7 +115,7 @@ def download_osm(
 # ------------------------------------------------------------------------------
 
 def main() -> None:
-    """Main entry point with CLI argument parsing."""
+    """main entry point with CLI argument parsing"""
     parser = argparse.ArgumentParser(description="download OSM data for OSRM processing")
     parser.add_argument(
         "--storage",
@@ -124,7 +131,7 @@ def main() -> None:
     
     args = parser.parse_args()
     
-    logger.info("=== OSM data download ===")
+    logger.info("starting OSM data download")
     logger.info(f"storage type: {args.storage}")
     if args.storage == "s3":
         logger.info(f"S3 prefix: {args.s3_prefix}")

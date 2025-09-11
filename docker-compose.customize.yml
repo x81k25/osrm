@@ -11,12 +11,12 @@ services:
       sh -c "
       mkdir -p /data/processed &&
       echo 'Starting OSRM customize step...' &&
-      echo 'Input: /data/intermediate/${OSRM_REGION}.osrm' &&
+      echo 'Input: /data/intermediate/${OSRM_REGION}-latest.osrm' &&
       echo 'Profile: ${OSRM_PROFILE}' &&
       echo 'Region: ${OSRM_REGION}' &&
-      osrm-customize /data/intermediate/${OSRM_REGION}.osrm &&
+      osrm-customize /data/intermediate/${OSRM_REGION}-latest.osrm &&
       echo 'Moving server-ready files to processed directory...' &&
-      cp /data/intermediate/${OSRM_REGION}.osrm* /data/processed/ &&
+      cp /data/intermediate/${OSRM_REGION}-latest.osrm* /data/processed/ &&
       echo 'OSRM customize complete!' &&
       echo 'Server-ready files:' &&
       ls -la /data/processed/

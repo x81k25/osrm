@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Docker processing operations for OSRM pipeline steps."""
+"""Docker processing operations for OSRM pipeline steps"""
 
+# standard library imports
 import argparse
 import os
 import re
@@ -8,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+# third-party imports
 from loguru import logger
 
 
@@ -51,7 +53,10 @@ def get_compose_file_for_step(step: str) -> str:
     return step_files.get(step, f"docker-compose.{step}.yml")
 
 
-def run_docker_compose_step(step: str, timeout: int = 1800) -> bool:
+def run_docker_compose_step(
+    step: str,
+    timeout: int = 1800
+) -> bool:
     """
     Run a specific OSRM processing step.
     
@@ -65,8 +70,8 @@ def run_docker_compose_step(step: str, timeout: int = 1800) -> bool:
 
 
 def run_docker_compose(
-    compose_file: str, 
-    service: str, 
+    compose_file: str,
+    service: str,
     timeout: int = 1800
 ) -> bool:
     """
@@ -88,36 +93,45 @@ def run_docker_compose(
         logger.info(f"running: {' '.join(cmd)}")
         logger.info(f"timeout: {timeout} seconds")
         
-        # Stream logs in real-time using Popen
+        # stream logs in real-time using Popen
         process = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,  # Merge stderr into stdout for unified streaming
+            stderr=subprocess.STDOUT,  # merge stderr into stdout for unified streaming
             text=True,
-            bufsize=1,  # Line buffered
+            bufsize=1,  # line buffered
             universal_newlines=True,
             cwd=Path.cwd()
         )
         
         logger.info(f"Streaming logs from Docker service '{service}'...")
         
-        # Track container failures during streaming
+        # track container failures during streaming
         container_failed = False
         container_exit_code = None
         
         try:
-            # Stream output line by line
+            # stream output line by line
             for line in process.stdout:
                 line = line.rstrip()
                 if not line:
                     continue
                 
-                # Parse and classify different types of log messages
+                # parse and classify different types of log messages
                 if f"{service}-1" in line and "|" in line:
-                    # Container application logs - extract message after pipe
-                    log_msg = line.split("|", 2)[-1].strip()
+                    # container application logs - extract message after pipe
+                    raw_msg = line.split("|", 2)[-1].strip()
                     
-                    # Classify by log content
+                    # strip OSRM structured logging format: [timestamp] [level] message
+                    # pattern: [2025-09-11T16:09:50.341101753] [info] Cells customization took...
+                    osrm_log_pattern = r'^\[[\d\-T\.:]+\]\s*\[(?:debug|info|warn|warning|error|fatal)\]\s*'
+                    log_msg = re.sub(osrm_log_pattern, '', raw_msg, flags=re.IGNORECASE).strip()
+                    
+                    # if no clean message after stripping, use original
+                    if not log_msg:
+                        log_msg = raw_msg
+                    
+                    # classify by log content
                     log_lower = log_msg.lower()
                     if any(keyword in log_lower for keyword in ['error', 'failed', 'exception', 'fatal']):
                         if should_log_at_level("ERROR"):
@@ -133,8 +147,8 @@ def run_docker_compose(
                             logger.debug(f"[{service}] {log_msg}")
                         
                 elif 'exited with code' in line.lower():
-                    # Container exit status - extract exit code (handle ANSI escape sequences)
-                    # Remove ANSI escape sequences for better parsing
+                    # container exit status - extract exit code (handle ANSI escape sequences)
+                    # remove ANSI escape sequences for better parsing
                     clean_line = re.sub(r'\x1b\[[0-9;]*[mK]?', '', line.lower())
                     code_match = re.search(r'exited with code (\d+)', clean_line)
                     if code_match:
@@ -147,7 +161,7 @@ def run_docker_compose(
                             if should_log_at_level("ERROR"):
                                 logger.error(f"[docker] {line}")
                     else:
-                        # Fallback for unexpected exit message format
+                        # fallback for unexpected exit message format
                         if 'code 0' not in clean_line:
                             container_failed = True
                         if should_log_at_level("ERROR"):
@@ -159,15 +173,15 @@ def run_docker_compose(
                         logger.debug(f"[docker] {line}")
                     
                 elif any(keyword in line.lower() for keyword in ['error', 'failed', 'exception']) and 'exited with code 0' not in line.lower():
-                    # Real errors from Docker Compose
+                    # real errors from Docker Compose
                     if should_log_at_level("ERROR"):
                         logger.error(f"[docker] {line}")
                 else:
-                    # Other messages - debug level
+                    # other messages - debug level
                     if should_log_at_level("DEBUG"):
                         logger.debug(f"[docker] {line}")
             
-            # Wait for process to complete with timeout
+            # wait for process to complete with timeout
             try:
                 returncode = process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -180,13 +194,13 @@ def run_docker_compose(
             process.wait()
             raise e
         
-        # Check for container failures first (higher priority than Docker Compose exit code)
+        # check for container failures first (higher priority than Docker Compose exit code)
         if container_failed:
             error_msg = f"Container '{service}' failed with exit code {container_exit_code or 'unknown'}"
             logger.error(error_msg)
             raise RuntimeError(error_msg)
         
-        # Check Docker Compose process exit code
+        # check Docker Compose process exit code
         if returncode == 0:
             logger.success(f"Docker service '{service}' completed successfully")
             return True
@@ -202,7 +216,7 @@ def run_docker_compose(
         logger.error("docker compose command not found")
         raise RuntimeError("docker compose command not found")
     except RuntimeError:
-        # Re-raise RuntimeError exceptions (container failures, timeouts, etc.)
+        # re-raise RuntimeError exceptions (container failures, timeouts, etc.)
         raise
     except Exception as e:
         logger.error(f"Docker operation failed: {e}")
