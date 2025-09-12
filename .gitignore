@@ -103,6 +103,7 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+*.env
 
 # Spyder project settings
 .spyderproject
@@ -160,5 +161,6 @@ Thumbs.db
 # custom ignores
 .claude
 CLAUDE.md
-.dev
+.aws
 .bak
+.dev

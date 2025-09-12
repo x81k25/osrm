@@ -54,6 +54,23 @@ def download_osm(
         raw_dir = os.path.join(data_base_dir, "raw")
         data_dir = Path(raw_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
+        
+        # set group permissions for shared access
+        osrm_gid = int(os.getenv("OSRM_GID", "1001"))
+        try:
+            # change group ownership (only works if user is in the group)
+            os.chown(data_dir, -1, osrm_gid)  # -1 means don't change UID
+            # set permissions to 770 (rwxrwx---)
+            data_dir.chmod(0o770)
+            logger.info(f"set directory permissions: GID={osrm_gid}, mode=770")
+        except PermissionError:
+            logger.warning(f"could not set GID to {osrm_gid} - ensure user is in group {osrm_gid}")
+            # at least try to set permissions
+            try:
+                data_dir.chmod(0o770)
+            except:
+                pass
+        
         logger.info(f"using local directory: {data_dir}")
     
     output_file = data_dir / osm_filename
@@ -63,6 +80,21 @@ def download_osm(
     
     try:
         urlretrieve(osm_url, output_file)
+        
+        # set group permissions on downloaded file
+        if storage_type == "local":
+            osrm_gid = int(os.getenv("OSRM_GID", "1001"))
+            try:
+                os.chown(output_file, -1, osrm_gid)  # -1 means don't change UID
+                output_file.chmod(0o660)  # rw-rw---- for files
+                logger.info(f"set file permissions: GID={osrm_gid}, mode=660")
+            except PermissionError:
+                logger.warning(f"could not set GID to {osrm_gid} on downloaded file")
+                # at least try to set permissions
+                try:
+                    output_file.chmod(0o660)
+                except:
+                    pass
     except URLError as e:
         logger.error(f"download failed: {e}")
         return False

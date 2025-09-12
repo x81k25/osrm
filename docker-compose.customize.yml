@@ -1,7 +1,7 @@
 services:
   osrm-customize:
     image: ghcr.io/project-osrm/osrm-backend:latest
-    user: "${DOCKER_USER}"
+    user: "1000:${OSRM_GID}"
     volumes:
       - ./data:/data
     working_dir: /data

@@ -37,6 +37,7 @@ def complete_cleanup() -> bool:
     
     total_removed_files = 0
     total_removed_dirs = 0
+    failed_removals = []
     
     # first pass: remove all files except .gitkeep
     for root, dirs, files in os.walk(data_dir, topdown=False):
@@ -47,25 +48,90 @@ def complete_cleanup() -> bool:
                 continue
             try:
                 file_size = os.path.getsize(file_path)
+                # try to change permissions to allow removal (works if we're in the group)
+                try:
+                    os.chmod(file_path, 0o770)
+                except:
+                    pass  # ignore permission errors
                 os.remove(file_path)
                 total_removed_files += 1
                 logger.info(f"removed file: {file_path} ({file_size:,} bytes)")
+            except PermissionError as e:
+                logger.warning(f"permission denied for {file_path}: {e}")
+                failed_removals.append(file_path)
             except Exception as e:
                 logger.warning(f"could not remove file {file_path}: {e}")
+                failed_removals.append(file_path)
         
         # remove empty directories (but not the root data directory)
         if root != data_dir:
             try:
+                # try to change permissions to allow removal
+                try:
+                    os.chmod(root, 0o770)
+                except:
+                    pass
                 os.rmdir(root)
                 total_removed_dirs += 1
                 logger.info(f"removed directory: {root}")
+            except PermissionError as e:
+                logger.warning(f"permission denied for directory {root}: {e}")
+                failed_removals.append(root)
             except OSError as e:
                 logger.warning(f"could not remove directory {root}: {e}")
+                failed_removals.append(root)
+    
+    if failed_removals:
+        logger.warning(f"failed to remove {len(failed_removals)} items")
+        logger.info(f"tip: ensure you're in group {os.getenv('OSRM_GID', '1001')} and containers are stopped")
+        # try Docker-based cleanup as fallback
+        logger.info("attempting Docker-based cleanup for remaining files...")
+        if docker_cleanup_fallback(data_dir):
+            logger.success("Docker-based cleanup succeeded")
+            return True
+        return False
     
     logger.success(f"complete cleanup finished: {total_removed_files} files and {total_removed_dirs} directories removed from {data_dir}")
     logger.info("preserved .gitkeep file in root data directory")
     
     return True
+
+
+def docker_cleanup_fallback(data_dir: str) -> bool:
+    """
+    use Docker container to clean up files with permission issues
+    
+    :param data_dir: Directory to clean
+    :return: True if successful, False otherwise
+    """
+    import subprocess
+    
+    try:
+        # use alpine container running as root to remove files
+        cmd = [
+            "docker", "run", "--rm",
+            "-v", f"{os.path.abspath(data_dir)}:/data",
+            "alpine:latest",
+            "sh", "-c",
+            "find /data -mindepth 1 ! -name '.gitkeep' -delete 2>/dev/null || find /data -mindepth 1 ! -name '.gitkeep' -exec rm -rf {} + 2>/dev/null || true"
+        ]
+        
+        logger.info("running Docker-based cleanup...")
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        
+        if result.returncode == 0:
+            logger.success("Docker-based cleanup completed")
+            return True
+        else:
+            logger.warning(f"Docker cleanup had issues: {result.stderr}")
+            return False
+            
+    except subprocess.TimeoutExpired:
+        logger.error("Docker cleanup timed out")
+        return False
+    except Exception as e:
+        logger.error(f"Docker cleanup failed: {e}")
+        return False
 
 
 def cleanup_previous_step_data(operation: str) -> bool:
@@ -94,16 +160,40 @@ def cleanup_previous_step_data(operation: str) -> bool:
         return True
     
     total_removed = 0
+    failed_dirs = []
     for dir_path_str in dirs_to_clean:
         dir_path = Path(dir_path_str)
         if dir_path.exists():
             try:
                 file_count = sum(1 for _ in dir_path.glob("*") if _.is_file())
+                # try to change permissions recursively before removal
+                try:
+                    for item in dir_path.rglob('*'):
+                        try:
+                            os.chmod(item, 0o770)
+                        except:
+                            pass  # ignore individual permission failures
+                    os.chmod(dir_path, 0o770)
+                except:
+                    pass  # ignore permission change failures
                 shutil.rmtree(dir_path)
                 total_removed += file_count
                 logger.info(f"removed directory: {dir_path} ({file_count} files)")
+            except PermissionError as e:
+                logger.warning(f"permission denied for directory {dir_path}: {e}")
+                logger.info(f"tip: ensure you're in group {os.getenv('OSRM_GID', '1001')}")
+                failed_dirs.append(dir_path_str)
             except Exception as e:
                 logger.warning(f"could not remove directory {dir_path}: {e}")
+                failed_dirs.append(dir_path_str)
+    
+    if failed_dirs:
+        logger.warning(f"failed to remove {len(failed_dirs)} directories - trying Docker fallback")
+        for dir_str in failed_dirs:
+            if docker_cleanup_fallback(dir_str):
+                logger.success(f"Docker cleanup succeeded for {dir_str}")
+            else:
+                return False
     
     if total_removed > 0:
         logger.success(f"cleanup completed: {total_removed} files removed from previous step(s)")

@@ -56,25 +56,60 @@ sudo usermod -aG docker $USER
 **Amazon Linux 2023:**
 ```bash
 # Update package index
-sudo yum update -y
+sudo -E yum update -y
 
 # Install Docker and Docker Compose plugin
-sudo yum install -y docker docker-compose-plugin
+sudo -E yum install -y docker
+
+# install docker composed
+sudo mkdir -p /usr/local/lib/docker/cli-plugins
+sudo -E curl -SL https://github.com/docker/compose/releases/download/v2.39.3/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose
+sudo chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 
 # Install additional utilities
-sudo yum install -y git curl
+sudo -E yum install -y git
 
 # Install uv (Python package manager)
-curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo -E yum install python3-pip
+pip install uv
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
 
 # Enable and start Docker service
 sudo systemctl enable --now docker
 
 # Add current user to docker group (requires logout/login to take effect)
-sudo usermod -aG docker $USER
+sudo usermod -aG docker $(whoami)
+
+# install htop for system visibility
+sudo -E yum install htop
 ```
 
 **Note:** After adding your user to the docker group, log out and log back in for the changes to take effect.
+
+### Permission setup
+
+To avoid file permission issues between host and Docker containers:
+
+1. **Check your current groups:**
+```bash
+id
+```
+
+2. **Add yourself to the OSRM group (default GID 1001):**
+```bash
+# Add user to group 1001 (adjust GID if using different value)
+sudo groupadd -g 1001 osrm 2>/dev/null || true
+sudo usermod -a -G osrm $USER
+
+# Log out and back in for group changes to take effect
+```
+
+3. **Verify group membership after re-login:**
+```bash
+groups
+# Should show osrm or gid 1001 in the list
+```
 
 - install dependencies and configure virtual environment
 
@@ -102,9 +137,9 @@ OSRM_REGION=california
 # data directory structure
 OSRM_DATA_DIR=./data
 
-# docker container user (UID:GID)
-# use current user to avoid permission issues with file ownership
-DOCKER_USER=1000:1001
+# shared group ID for file permissions
+# both host user and docker containers should use this GID
+OSRM_GID=1001
 
 # docker logging configuration
 DOCKER_LOG_LEVEL=INFO
@@ -229,6 +264,25 @@ uv run python main.py --clean-up
 
 # run operation then complete cleanup (removes everything)
 uv run python main.py --operation extract --clean-up
+```
+
+**Cleanup features:**
+- Uses group permissions (OSRM_GID) for file removal
+- Attempts permission changes (chmod 770) before deletion
+- Falls back to Docker-based cleanup for stubborn files
+- Preserves .gitkeep files in data directory
+
+**Troubleshooting cleanup issues:**
+```bash
+# Ensure you're in the correct group
+groups | grep -E "osrm|1001"
+
+# Stop all OSRM containers before cleanup
+docker compose -f docker-compose.server.yml down
+
+# Manual Docker-based cleanup if needed
+docker run --rm -v $(pwd)/data:/data alpine:latest \
+  sh -c "find /data -mindepth 1 ! -name '.gitkeep' -delete"
 ```
 
 ### Storage modes

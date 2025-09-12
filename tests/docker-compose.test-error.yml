@@ -1,7 +1,7 @@
 services:
   osrm-test-error:
     image: alpine:latest
-    user: "${DOCKER_USER}"
+    user: "1000:${OSRM_GID}"
     volumes:
       - ../data:/data
     working_dir: /data
