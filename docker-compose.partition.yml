@@ -10,11 +10,11 @@ services:
     command: >
       sh -c "
       echo 'Starting OSRM partition step...' &&
-      echo 'Input: /data/intermediate/${OSRM_REGION}-latest.osrm' &&
+      echo 'Input: /data/${OSRM_REGION}-latest.osrm' &&
       echo 'Profile: ${OSRM_PROFILE}' &&
       echo 'Region: ${OSRM_REGION}' &&
-      osrm-partition /data/intermediate/${OSRM_REGION}-latest.osrm &&
+      osrm-partition /data/${OSRM_REGION}-latest.osrm &&
       echo 'OSRM partition complete!' &&
-      echo 'Partitioned files:' &&
-      ls -la /data/intermediate/
+      echo 'Partition files:' &&
+      ls -lh /data/*.osrm.partition /data/*.osrm.cells 2>/dev/null || true
       "

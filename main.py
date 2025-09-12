@@ -134,71 +134,6 @@ def docker_cleanup_fallback(data_dir: str) -> bool:
         return False
 
 
-def cleanup_previous_step_data(operation: str) -> bool:
-    """
-    remove data from previous pipeline step to save disk space.
-    
-    :param operation: Current operation being performed
-    :return: True if successful, False otherwise
-    """
-    data_dir = os.getenv("OSRM_DATA_DIR", "./data")
-    raw_dir = os.path.join(data_dir, "raw")
-    intermediate_dir = os.path.join(data_dir, "intermediate")
-    
-    cleanup_map = {
-        "download": [],
-        "extract": [raw_dir],
-        "partition": [],
-        "customize": [intermediate_dir],
-        "complete-pipeline": [raw_dir, intermediate_dir]
-    }
-    
-    dirs_to_clean = cleanup_map.get(operation, [])
-    
-    if not dirs_to_clean:
-        logger.info(f"no cleanup needed for operation: {operation}")
-        return True
-    
-    total_removed = 0
-    failed_dirs = []
-    for dir_path_str in dirs_to_clean:
-        dir_path = Path(dir_path_str)
-        if dir_path.exists():
-            try:
-                file_count = sum(1 for _ in dir_path.glob("*") if _.is_file())
-                # try to change permissions recursively before removal
-                try:
-                    for item in dir_path.rglob('*'):
-                        try:
-                            os.chmod(item, 0o770)
-                        except:
-                            pass  # ignore individual permission failures
-                    os.chmod(dir_path, 0o770)
-                except:
-                    pass  # ignore permission change failures
-                shutil.rmtree(dir_path)
-                total_removed += file_count
-                logger.info(f"removed directory: {dir_path} ({file_count} files)")
-            except PermissionError as e:
-                logger.warning(f"permission denied for directory {dir_path}: {e}")
-                logger.info(f"tip: ensure you're in group {os.getenv('OSRM_GID', '1001')}")
-                failed_dirs.append(dir_path_str)
-            except Exception as e:
-                logger.warning(f"could not remove directory {dir_path}: {e}")
-                failed_dirs.append(dir_path_str)
-    
-    if failed_dirs:
-        logger.warning(f"failed to remove {len(failed_dirs)} directories - trying Docker fallback")
-        for dir_str in failed_dirs:
-            if docker_cleanup_fallback(dir_str):
-                logger.success(f"Docker cleanup succeeded for {dir_str}")
-            else:
-                return False
-    
-    if total_removed > 0:
-        logger.success(f"cleanup completed: {total_removed} files removed from previous step(s)")
-    
-    return True
 
 
 # ------------------------------------------------------------------------------
@@ -326,18 +261,16 @@ def partition_operation(storage: str, timeout: int) -> bool:
     
     logger.info("OSRM partition operation")
     
-    # check for required intermediate files
-    data_dir = os.getenv("OSRM_DATA_DIR", "./data")
-    intermediate_dir = Path(os.path.join(data_dir, "intermediate"))
+    # check for required OSRM files
+    data_dir = Path(os.getenv("OSRM_DATA_DIR", "./data"))
     osrm_region = os.getenv("OSRM_REGION", "rhode-island")
     osrm_region_latest = f"{osrm_region}-latest"
-    required_file = intermediate_dir / f"{osrm_region_latest}.osrm.ebg"
+    required_file = data_dir / f"{osrm_region_latest}.osrm.ebg"
     
-    if not intermediate_dir.exists() or not required_file.exists():
-        logger.error("required intermediate files not found for partition operation")
-        logger.error(f"expected directory: {intermediate_dir}")
+    if not required_file.exists():
+        logger.error("required OSRM files not found for partition operation")
         logger.error(f"required file: {required_file}")
-        logger.error("run extract operation first to create intermediate files")
+        logger.error("run extract operation first to create OSRM files")
         return False
     
     success = run_docker_compose_step("partition", timeout=timeout)
@@ -363,28 +296,25 @@ def customize_operation(storage: str, timeout: int) -> bool:
     
     logger.info("OSRM customize operation")
     
-    # check for required intermediate files
-    data_dir = os.getenv("OSRM_DATA_DIR", "./data")
-    intermediate_dir = Path(os.path.join(data_dir, "intermediate"))
+    # check for required partition files
+    data_dir = Path(os.getenv("OSRM_DATA_DIR", "./data"))
     osrm_region = os.getenv("OSRM_REGION", "rhode-island")
     osrm_region_latest = f"{osrm_region}-latest"
-    required_file = intermediate_dir / f"{osrm_region_latest}.osrm.ebg"
+    required_file = data_dir / f"{osrm_region_latest}.osrm.partition"
     
-    if not intermediate_dir.exists() or not required_file.exists():
-        logger.error("required intermediate files not found for customize operation")
-        logger.error(f"expected directory: {intermediate_dir}")
+    if not required_file.exists():
+        logger.error("required partition files not found for customize operation")
         logger.error(f"required file: {required_file}")
-        logger.error("run extract operation first to create intermediate files")
+        logger.error("run partition operation first to create partition files")
         return False
     
     success = run_docker_compose_step("customize", timeout=timeout)
     cleanup_docker(get_compose_file_for_step("customize"))
     
     if success and storage == "s3":
-        logger.info("S3 mode: uploading processed data to S3")
-        processed_dir = os.path.join(data_dir, "processed")
-        if not upload_to_s3(processed_dir, "osrm/processed"):
-            logger.error("failed to upload processed data to S3")
+        logger.info("S3 mode: uploading OSRM data to S3")
+        if not upload_to_s3(data_dir, "osrm/data"):
+            logger.error("failed to upload OSRM data to S3")
             return False
     
     if success:
@@ -401,14 +331,12 @@ def customize_operation(storage: str, timeout: int) -> bool:
 
 def complete_pipeline(
     storage_mode: str = "local",
-    cleanup_intermediate: bool = False,
     timeout: int = 1800
 ) -> bool:
     """
     run complete OSRM preprocessing pipeline.
     
     :param storage_mode: "local" (keep all files local) or "s3" (upload after each step)
-    :param cleanup_intermediate: If True, remove intermediate files after pipeline completes
     :param timeout: Timeout in seconds for Docker operations
     :return: True if successful, False otherwise
     """
@@ -442,9 +370,7 @@ def complete_pipeline(
             return False
         logger.success("step 4 completed: OSRM customize finished")
         
-        if cleanup_intermediate:
-            logger.info("cleaning up intermediate pipeline data")
-            cleanup_previous_step_data("complete-pipeline")
+        logger.info("all files retained for OSRM server")
         
         end_time = datetime.now()
         duration = end_time - start_time
@@ -458,9 +384,8 @@ def complete_pipeline(
         if storage_mode == "s3":
             logger.info("all files uploaded to S3 storage")
         else:
-            logger.info("server-ready files available in data/processed/")
-        if cleanup_intermediate:
-            logger.info("intermediate files cleaned up to save disk space")
+            logger.info(f"server-ready files available in {data_dir}/")
+        logger.info("all files retained for OSRM server")
         logger.info("next steps:")
         logger.info("deploy OSRM routing server using processed data")
         
@@ -483,7 +408,6 @@ def main(
     storage: str,
     profile: str,
     timeout: int,
-    retain_copy: bool,
     clean_up: bool
 ) -> None:
     """main entry point with multiple operation modes"""
@@ -510,7 +434,7 @@ def main(
         elif operation == "download-server-data":
             success = download_server_data()
         elif operation == "complete-pipeline":
-            success = complete_pipeline(storage_mode=storage, cleanup_intermediate=not retain_copy, timeout=timeout)
+            success = complete_pipeline(storage_mode=storage, timeout=timeout)
         elif operation == "extract":
             success = extract_operation(storage=storage, timeout=timeout)
         elif operation == "partition":
@@ -521,11 +445,9 @@ def main(
             logger.error(f"unknown operation: {operation}")
             success = False
         
-        if success and not retain_copy and operation != "cleanup":
-            logger.info("cleaning up data from previous pipeline step")
-            cleanup_success = cleanup_previous_step_data(operation)
-            if not cleanup_success:
-                logger.warning("main operation succeeded but cleanup failed")
+        # all files retained for OSRM server compatibility
+        if success:
+            logger.info("operation completed successfully - all files retained")
         
         if not success:
             sys.exit(1)
@@ -566,11 +488,6 @@ if __name__ == "__main__":
         help="timeout in seconds for Docker operations (default: 3600)"
     )
     parser.add_argument(
-        "--retain-copy", "-r",
-        action="store_true",
-        help="retain data from previous pipeline steps (default: cleanup automatically)"
-    )
-    parser.add_argument(
         "--clean-up", "-c",
         action="store_true",
         help="completely delete all data files after operations (preserves .gitkeep files)"
@@ -582,7 +499,6 @@ if __name__ == "__main__":
         storage=args.storage,
         profile=args.profile,
         timeout=args.timeout,
-        retain_copy=args.retain_copy,
         clean_up=args.clean_up
     )
 

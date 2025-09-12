@@ -50,9 +50,7 @@ def download_osm(
         data_dir = Path(temp_dir)
         logger.info(f"using temporary directory for S3 upload: {data_dir}")
     else:
-        data_base_dir = os.getenv("OSRM_DATA_DIR", "./data")
-        raw_dir = os.path.join(data_base_dir, "raw")
-        data_dir = Path(raw_dir)
+        data_dir = Path(os.getenv("OSRM_DATA_DIR", "./data"))
         data_dir.mkdir(parents=True, exist_ok=True)
         
         # set group permissions for shared access
@@ -76,7 +74,7 @@ def download_osm(
     output_file = data_dir / osm_filename
     
     logger.info(f"downloading: {osm_url}")
-    logger.info(f"temporary target: {output_file}")
+    logger.info(f"target: {output_file}")
     
     try:
         urlretrieve(osm_url, output_file)
@@ -104,7 +102,7 @@ def download_osm(
         return False
     
     size_mb = output_file.stat().st_size / (1024 * 1024)
-    logger.success(f"downloaded {size_mb:.2f} MB")
+    logger.success(f"downloaded {size_mb:.2f} MB to {output_file.name}")
     
     if storage_type == "s3":
         logger.info("uploading to S3")

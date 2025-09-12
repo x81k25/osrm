@@ -9,18 +9,13 @@ services:
       - .env
     command: >
       sh -c "
-      mkdir -p /data/intermediate &&
       echo 'Starting OSRM extract step...' &&
-      echo 'Copying raw file to intermediate directory...' &&
-      cp /data/raw/${OSRM_REGION}-latest.osm.pbf /data/intermediate/ &&
-      echo 'Input: /data/intermediate/${OSRM_REGION}-latest.osm.pbf' &&
+      echo 'Input: /data/${OSRM_REGION}-latest.osm.pbf' &&
       echo 'Profile: ${OSRM_PROFILE}' &&
       echo 'Region: ${OSRM_REGION}' &&
-      cd /data/intermediate &&
+      cd /data &&
       osrm-extract -p /opt/${OSRM_PROFILE}.lua ${OSRM_REGION}-latest.osm.pbf &&
-      echo 'Removing copied OSM file from intermediate...' &&
-      rm -f ${OSRM_REGION}-latest.osm.pbf &&
       echo 'OSRM extract complete!' &&
-      echo 'Extracted files:' &&
-      ls -la /data/intermediate/
+      echo 'Generated OSRM files:' &&
+      ls -lh /data/*.osrm* | head -20
       "

@@ -9,15 +9,12 @@ services:
       - .env
     command: >
       sh -c "
-      mkdir -p /data/processed &&
       echo 'Starting OSRM customize step...' &&
-      echo 'Input: /data/intermediate/${OSRM_REGION}-latest.osrm' &&
+      echo 'Input: /data/${OSRM_REGION}-latest.osrm' &&
       echo 'Profile: ${OSRM_PROFILE}' &&
       echo 'Region: ${OSRM_REGION}' &&
-      osrm-customize /data/intermediate/${OSRM_REGION}-latest.osrm &&
-      echo 'Moving server-ready files to processed directory...' &&
-      cp /data/intermediate/${OSRM_REGION}-latest.osrm* /data/processed/ &&
+      osrm-customize /data/${OSRM_REGION}-latest.osrm &&
       echo 'OSRM customize complete!' &&
       echo 'Server-ready files:' &&
-      ls -la /data/processed/
+      ls -lh /data/*.osrm* | head -20
       "
