@@ -346,6 +346,7 @@ def complete_pipeline(
     logger.info(f"started: {start_time}")
     
     try:
+        data_dir = Path(os.getenv("OSRM_DATA_DIR", "./data"))
         logger.info("step 1: download OSM data")
         if not download_osm(storage_type=storage_mode):
             logger.error(f"failed to download OSM data with {storage_mode} storage")

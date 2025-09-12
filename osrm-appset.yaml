@@ -1,6 +1,6 @@
 # osrm-appset.yaml
 # apply:
-# kubectl apply -f ./experiments/osrm/osrm-appset.yaml
+# kubectl apply -f /infra/experiments/osrm/osrm-appset.yaml
 # delete:
 # kubectl delete applicationset osrm-appset -n argocd
 

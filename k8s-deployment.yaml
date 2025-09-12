@@ -17,6 +17,10 @@ spec:
     spec:
       imagePullSecrets:
       - name: github-registry
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1001
+        fsGroup: 1001
       containers:
       - name: osrm-server
         image: ghcr.io/project-osrm/osrm-backend:latest
@@ -28,11 +32,8 @@ spec:
         command: ["osrm-routed"]
         args:
           - "--algorithm"
-          - "$(OSRM_ALGORITHM)"
-          - "/data/$(OSRM_REGION)-latest.osrm"
-        envFrom:
-        - configMapRef:
-            name: osrm-env
+          - "mld"
+          - "/data/california-latest.osrm"
         volumeMounts:
         - name: osrm-data
           mountPath: /data
@@ -47,5 +48,5 @@ spec:
       volumes:
       - name: osrm-data
         hostPath:
-          path: /infra/experiments/osrm/data/processed
+          path: /infra/experiments/osrm/data
           type: Directory
